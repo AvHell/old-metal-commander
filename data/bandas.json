@@ -1,0 +1,116 @@
+{
+  "generado": "2025-01-01T00:00:00.000Z",
+  "nota": "Datos de EJEMPLO. Reemplázalos ejecutando: node tools/build-data.js (lee SQL Server).",
+  "bandas": [
+    {
+      "idBanda": 1,
+      "slug": "necrovortex",
+      "nombre": "Necrovortex",
+      "pais": "Colombia",
+      "localizacion": "Medellín",
+      "anioFormacion": "2003",
+      "genero": "Black Metal",
+      "supportUrl": "https://example.com/necrovortex",
+      "logoUrl": "",
+      "descripcion": "Black metal de las tierras altas. Riff cortante, atmósferas frías y una producción cruda que rinde culto al viejo sonido de los noventa.",
+      "bloggerPostId": "1111111111",
+      "textoSeo": "Discografía completa de Necrovortex (320kbps). Black Metal Colombia. Descarga directa por MediaFire.",
+      "albumes": [
+        { "titulo": "Reign of Ash", "anio": "2010", "linkAcortado": "", "linkOriginal": "https://example.com/dl/necrovortex-reign-of-ash", "coverUrl": "", "esFront": false },
+        { "titulo": "Live Ritual - CD 1", "anio": "2014", "linkAcortado": "", "linkOriginal": "https://example.com/dl/necrovortex-live-cd1", "coverUrl": "", "esFront": false },
+        { "titulo": "Live Ritual - CD 2", "anio": "2014", "linkAcortado": "", "linkOriginal": "https://example.com/dl/necrovortex-live-cd2", "coverUrl": "", "esFront": false },
+        { "titulo": "Obsidian Hymns", "anio": "2018", "linkAcortado": "", "linkOriginal": "https://example.com/dl/necrovortex-obsidian-hymns", "coverUrl": "", "esFront": false }
+      ]
+    },
+    {
+      "idBanda": 2,
+      "slug": "ashen-throne",
+      "nombre": "Ashen Throne",
+      "pais": "México",
+      "localizacion": "Guadalajara",
+      "anioFormacion": "2008",
+      "genero": "Death Metal",
+      "supportUrl": "",
+      "logoUrl": "",
+      "descripcion": "Death metal técnico con tintes melódicos. Dos etapas sonoras: la vieja escuela y la madurez de sus últimos discos.",
+      "bloggerPostId": "2222222222",
+      "textoSeo": "Discografía completa de Ashen Throne (320kbps). Death Metal México. Descarga directa por MediaFire.",
+      "albumes": [
+        { "titulo": "Forged in Ruin", "anio": "2011", "linkAcortado": "", "linkOriginal": "https://example.com/dl/ashen-throne-forged-in-ruin", "coverUrl": "", "esFront": false },
+        { "titulo": "Drowning the Sun", "anio": "2016", "linkAcortado": "", "linkOriginal": "https://example.com/dl/ashen-throne-drowning-the-sun", "coverUrl": "", "esFront": false }
+      ]
+    },
+    {
+      "idBanda": 3,
+      "slug": "spectral-abyss",
+      "nombre": "Spectral Abyss",
+      "pais": "España",
+      "localizacion": "Madrid",
+      "anioFormacion": "2011",
+      "genero": "Doom Metal",
+      "supportUrl": "https://example.com/spectral-abyss",
+      "logoUrl": "",
+      "descripcion": "Doom lento y desolado. Peso, silencio y pesadumbre en partes iguales.",
+      "bloggerPostId": "",
+      "textoSeo": "",
+      "albumes": [
+        { "titulo": "A Funeral Moon", "anio": "2013", "linkAcortado": "", "linkOriginal": "https://example.com/dl/spectral-abyss-a-funeral-moon", "coverUrl": "", "esFront": false },
+        { "titulo": "The Grief Below", "anio": "2019", "linkAcortado": "", "linkOriginal": "https://example.com/dl/spectral-abyss-the-grief-below", "coverUrl": "", "esFront": false }
+      ]
+    },
+    {
+      "idBanda": 4,
+      "slug": "thrashmonger",
+      "nombre": "Thrashmonger",
+      "pais": "Brasil",
+      "localizacion": "São Paulo",
+      "anioFormacion": "1999",
+      "genero": "Thrash Metal",
+      "supportUrl": "",
+      "logoUrl": "",
+      "descripcion": "Thrash directo, sin adornos. Una máquina de riffs para los amantes del género.",
+      "bloggerPostId": "4444444444",
+      "textoSeo": "Discografía completa de Thrashmonger (320kbps). Thrash Metal Brasil. Descarga directa por MediaFire.",
+      "albumes": [
+        { "titulo": "Toxic Brigade", "anio": "2004", "linkAcortado": "", "linkOriginal": "https://example.com/dl/thrashmonger-toxic-brigade", "coverUrl": "", "esFront": false },
+        { "titulo": "Bomber's Curse", "anio": "2009", "linkAcortado": "", "linkOriginal": "https://example.com/dl/thrashmonger-bombers-curse", "coverUrl": "", "esFront": false },
+        { "titulo": "Speed of Steel", "anio": "2015", "linkAcortado": "", "linkOriginal": "https://example.com/dl/thrashmonger-speed-of-steel", "coverUrl": "", "esFront": false }
+      ]
+    },
+    {
+      "idBanda": 5,
+      "slug": "frostbound",
+      "nombre": "Frostbound",
+      "pais": "Noruega",
+      "localizacion": "Bergen",
+      "anioFormacion": "2015",
+      "genero": "Pagan Metal",
+      "supportUrl": "",
+      "logoUrl": "",
+      "descripcion": "Pagan/folk metal con pasajes acústicos y voces limpias. La banda más joven del catálogo.",
+      "bloggerPostId": "",
+      "textoSeo": "",
+      "albumes": [
+        { "titulo": "Winterborn", "anio": "2020", "linkAcortado": "", "linkOriginal": "https://example.com/dl/frostbound-winterborn", "coverUrl": "", "esFront": false }
+      ]
+    },
+    {
+      "idBanda": 6,
+      "slug": "crimson-cathedral",
+      "nombre": "Crimson Cathedral",
+      "pais": "Argentina",
+      "localizacion": "Buenos Aires",
+      "anioFormacion": "2005",
+      "genero": "Heavy Metal",
+      "supportUrl": "https://example.com/crimson-cathedral",
+      "logoUrl": "",
+      "descripcion": "Heavy metal clásico con buenas melodías y estribillos memorables.",
+      "bloggerPostId": "6666666666",
+      "textoSeo": "Discografía completa de Crimson Cathedral (320kbps). Heavy Metal Argentina. Descarga directa por MediaFire.",
+      "albumes": [
+        { "titulo": "Bells of Judgment", "anio": "2008", "linkAcortado": "", "linkOriginal": "https://example.com/dl/crimson-cathedral-bells-of-judgment", "coverUrl": "", "esFront": false },
+        { "titulo": "The Last Sermon", "anio": "2013", "linkAcortado": "", "linkOriginal": "https://example.com/dl/crimson-cathedral-the-last-sermon", "coverUrl": "", "esFront": false }
+      ]
+    }
+  ]
+}

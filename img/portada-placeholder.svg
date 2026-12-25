@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 500" width="500" height="500" role="img" aria-label="Sin portada">
+  <rect width="500" height="500" fill="#0a0a0a"/>
+  <rect x="16" y="16" width="468" height="468" fill="none" stroke="#8a0303" stroke-width="2" stroke-dasharray="8 8"/>
+  <text x="250" y="245" text-anchor="middle" font-family="Georgia, serif" font-size="46" font-weight="700" fill="#3a3a3a">&#10016;</text>
+  <text x="250" y="300" text-anchor="middle" font-family="Arial, sans-serif" font-size="24" letter-spacing="3" fill="#555">SIN PORTADA</text>
+</svg>
