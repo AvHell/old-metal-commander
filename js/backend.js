@@ -25,6 +25,7 @@
         sesion: 'omc_sesion',
         hilos: 'omc_foro_hilos',
         respuestas: 'omc_foro_respuestas',
+        comentarios: 'omc_comentarios',
         sbsesion: 'omc_sb_sesion'
     };
 
@@ -48,12 +49,35 @@
         return activo && activo.auth ? activo.auth.usuarioActual() : null;
     }
 
+    // ---------- roles ----------
+    function rolActual() {
+        const u = usuarioActual();
+        return (u && ROLES.indexOf(u.rol) >= 0) ? u.rol : 'usuario';
+    }
+    function esAdmin() { return rolActual() === 'admin'; }
+    // Un admin también modera.
+    function esModerador() { return esAdmin() || rolActual() === 'moderador'; }
+    function puedeModerar() { return esModerador(); }
+
     // ---------- hash de contraseña (solo modo demo) ----------
     async function hashPass(pass, salt) {
         if (!window.crypto || !window.crypto.subtle) return 'plain:' + pass;
         const enc = new TextEncoder();
         const buf = await window.crypto.subtle.digest('SHA-256', enc.encode(salt + '::' + pass));
         return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+    }
+
+    // Roles disponibles en la BD: 'usuario' | 'moderador' | 'admin'
+    const ROLES = ['usuario', 'moderador', 'admin'];
+
+    function sesionDe(u) {
+        return {
+            id: u.id,
+            nombre: u.nombre,
+            email: u.email,
+            rol: ROLES.indexOf(u.rol) >= 0 ? u.rol : 'usuario',
+            bloqueado: !!u.bloqueado
+        };
     }
 
     // ==========================================================
@@ -70,11 +94,15 @@
             const u = {
                 id: uid(), nombre, email,
                 passHash: await hashPass(pass, email),
+                // En modo demo el primer registro hace de administrador
+                // para poder probar la moderación sin Supabase.
+                rol: usuarios.length ? 'usuario' : 'admin',
+                bloqueado: false,
                 creado: new Date().toISOString()
             };
             usuarios.push(u);
             escribir(LS.usuarios, usuarios);
-            const sesion = { id: u.id, nombre: u.nombre, email: u.email };
+            const sesion = sesionDe(u);
             escribir(LS.sesion, sesion);
             emit();
             return sesion;
@@ -86,7 +114,7 @@
             if (!u) throw new Error('No existe una cuenta con ese correo.');
             const h = await hashPass(pass, email);
             if (h !== u.passHash) throw new Error('Contraseña incorrecta.');
-            const sesion = { id: u.id, nombre: u.nombre, email: u.email };
+            const sesion = sesionDe(u);
             escribir(LS.sesion, sesion);
             emit();
             return sesion;
@@ -94,7 +122,10 @@
         // La sesión demo no caduca: basta con comprobar que existe.
         async revalidar() { emit(); return !!leer(LS.sesion, null); },
         logout() { borrar(LS.sesion); emit(); },
-        usuarioActual() { return leer(LS.sesion, null); }
+        usuarioActual() {
+            const s = leer(LS.sesion, null);
+            return s ? sesionDe(s) : null;
+        }
     };
 
     // ==========================================================
@@ -119,6 +150,7 @@
         async crearHilo({ titulo, cuerpo }) {
             const u = authDemo.usuarioActual();
             if (!u) throw new Error('Debes iniciar sesión para crear un hilo.');
+            if (u.bloqueado) throw new Error('Tu cuenta está bloqueada para publicar.');
             titulo = String(titulo || '').trim();
             cuerpo = String(cuerpo || '').trim();
             if (titulo.length < 3) throw new Error('El título es demasiado corto.');
@@ -132,6 +164,7 @@
         async responder({ idHilo, cuerpo }) {
             const u = authDemo.usuarioActual();
             if (!u) throw new Error('Debes iniciar sesión para responder.');
+            if (u.bloqueado) throw new Error('Tu cuenta está bloqueada para publicar.');
             cuerpo = String(cuerpo || '').trim();
             if (cuerpo.length < 2) throw new Error('La respuesta es demasiado corta.');
             const resp = { id: uid(), idHilo, cuerpo, autor: u.nombre, autorId: u.id, creado: new Date().toISOString() };
@@ -139,6 +172,111 @@
             todas.push(resp);
             escribir(LS.respuestas, todas);
             return resp;
+        },
+        async eliminarHilo(id) {
+            const u = authDemo.usuarioActual();
+            if (!u) throw new Error('Inicia sesión para borrar.');
+            const hilos = leer(LS.hilos, []);
+            const h = hilos.find(x => x.id === id);
+            if (!h) throw new Error('Hilo no encontrado.');
+            if (!puedeModerar() && h.autorId !== u.id) throw new Error('No puedes borrar este hilo.');
+            escribir(LS.hilos, hilos.filter(x => x.id !== id));
+            escribir(LS.respuestas, leer(LS.respuestas, []).filter(r => r.idHilo !== id));
+        },
+        async eliminarRespuesta(id) {
+            const u = authDemo.usuarioActual();
+            if (!u) throw new Error('Inicia sesión para borrar.');
+            const todas = leer(LS.respuestas, []);
+            const r = todas.find(x => x.id === id);
+            if (!r) throw new Error('Respuesta no encontrada.');
+            if (!puedeModerar() && r.autorId !== u.id) throw new Error('No puedes borrar esta respuesta.');
+            escribir(LS.respuestas, todas.filter(x => x.id !== id));
+        }
+    };
+
+    // ==========================================================
+    //  COMENTARIOS DE DISCOGRAFÍA — DEMO (localStorage)
+    //  Un comentario cuelga de la banda (`slug`) y, opcionalmente,
+    //  de un álbum concreto (`album` = título base). Si `album`
+    //  va vacío, es un comentario general de la banda.
+    // ==========================================================
+    const comentariosDemo = {
+        async listar(slug) {
+            return leer(LS.comentarios, [])
+                .filter(c => c.bandaSlug === slug)
+                .sort((a, b) => new Date(a.creado) - new Date(b.creado));
+        },
+        async crear({ slug, album, cuerpo }) {
+            const u = authDemo.usuarioActual();
+            if (!u) throw new Error('Debes iniciar sesión para comentar.');
+            if (u.bloqueado) throw new Error('Tu cuenta está bloqueada para publicar.');
+            cuerpo = String(cuerpo || '').trim();
+            if (cuerpo.length < 2) throw new Error('El comentario es demasiado corto.');
+            if (cuerpo.length > 4000) throw new Error('El comentario es demasiado largo.');
+            const c = {
+                id: uid(),
+                bandaSlug: slug,
+                album: album || '',
+                cuerpo,
+                autorNombre: u.nombre,
+                autorId: u.id,
+                creado: new Date().toISOString()
+            };
+            const todos = leer(LS.comentarios, []);
+            todos.push(c);
+            escribir(LS.comentarios, todos);
+            return c;
+        },
+        async eliminar(id) {
+            const u = authDemo.usuarioActual();
+            if (!u) throw new Error('Inicia sesión para borrar.');
+            const todos = leer(LS.comentarios, []);
+            const c = todos.find(x => x.id === id);
+            if (!c) throw new Error('Comentario no encontrado.');
+            if (!puedeModerar() && c.autorId !== u.id) throw new Error('No puedes borrar este comentario.');
+            escribir(LS.comentarios, todos.filter(x => x.id !== id));
+        }
+    };
+
+    // ==========================================================
+    //  ADMIN — implementación DEMO (localStorage)
+    // ==========================================================
+    const adminDemo = {
+        async listarUsuarios() {
+            if (!puedeModerar()) throw new Error('Acceso restringido a moderadores y administradores.');
+            return leer(LS.usuarios, [])
+                .map(u => ({
+                    id: u.id,
+                    nombre: u.nombre || '',
+                    email: u.email || '',
+                    rol: u.rol || 'usuario',
+                    bloqueado: !!u.bloqueado,
+                    creado: u.creado || null
+                }))
+                .sort((a, b) => String(b.creado || '').localeCompare(String(a.creado || '')));
+        },
+        async asignarRol(id, rol) {
+            const u = authDemo.usuarioActual();
+            if (!u || u.rol !== 'admin') throw new Error('Solo un administrador puede asignar roles.');
+            if (id === u.id) throw new Error('No puedes cambiar tu propio rol.');
+            if (ROLES.indexOf(rol) < 0) throw new Error('Rol inválido.');
+            const usuarios = leer(LS.usuarios, []);
+            const t = usuarios.find(x => x.id === id);
+            if (!t) throw new Error('Usuario no encontrado.');
+            t.rol = rol;
+            escribir(LS.usuarios, usuarios);
+            return rol;
+        },
+        async bloquearUsuario(id, bloqueado) {
+            const u = authDemo.usuarioActual();
+            if (!u || u.rol !== 'admin') throw new Error('Solo un administrador puede bloquear usuarios.');
+            if (id === u.id) throw new Error('No puedes bloquearte a ti mismo.');
+            const usuarios = leer(LS.usuarios, []);
+            const t = usuarios.find(x => x.id === id);
+            if (!t) throw new Error('Usuario no encontrado.');
+            t.bloqueado = !!bloqueado;
+            escribir(LS.usuarios, usuarios);
+            return !!bloqueado;
         }
     };
 
@@ -200,8 +338,36 @@
         return {
             id,
             email,
-            nombre: meta.nombre || meta.name || (email ? email.split('@')[0] : 'Usuario')
+            nombre: meta.nombre || meta.name || (email ? email.split('@')[0] : 'Usuario'),
+            rol: ROLES.indexOf(sesion.rol) >= 0 ? sesion.rol : 'usuario',
+            bloqueado: !!sesion.bloqueado
         };
+    }
+
+    // Trae `rol` y `bloqueado` desde public.perfiles y los guarda en la
+    // sesión local. Si la migración de roles aún no se aplicó, la consulta
+    // falla y se sigue como 'usuario' (el sitio no se rompe).
+    async function cargarPerfil() {
+        const sesion = sesionLocal();
+        if (!sesion) return null;
+        const token = await tokenValido();
+        if (!token) return null;
+
+        const payload = jwtPayload(token) || {};
+        const id = (sesion.user && sesion.user.id) || payload.sub;
+        if (!id) return null;
+
+        try {
+            const filas = await sbRest('/rest/v1/perfiles?id=eq.' + encodeURIComponent(id) + '&select=rol,bloqueado');
+            const fila = (filas && filas[0]) || null;
+            sesion.rol = (fila && ROLES.indexOf(fila.rol) >= 0) ? fila.rol : 'usuario';
+            sesion.bloqueado = !!(fila && fila.bloqueado);
+        } catch (e) {
+            sesion.rol = ROLES.indexOf(sesion.rol) >= 0 ? sesion.rol : 'usuario';
+            sesion.bloqueado = !!sesion.bloqueado;
+        }
+        escribir(LS.sbsesion, sesion);
+        return sesion;
     }
 
     // Sesión devuelta por Supabase en el hash tras confirmar el correo
@@ -308,6 +474,7 @@
                 body: JSON.stringify({ email, password: pass })
             });
             guardarSesion(data);
+            await cargarPerfil();
             emit();
             return usuarioDe(sesionLocal());
         },
@@ -315,6 +482,7 @@
         async revalidar() {
             capturarSesionDesdeUrl();
             const token = await tokenValido();
+            await cargarPerfil();
             emit();
             return !!token && !!usuarioDe(sesionLocal());
         },
@@ -349,6 +517,7 @@
         async crearHilo({ titulo, cuerpo }) {
             const u = authSupabase.usuarioActual();
             if (!u) throw new Error('Debes iniciar sesión para crear un hilo.');
+            if (u.bloqueado) throw new Error('Tu cuenta está bloqueada para publicar.');
             titulo = String(titulo || '').trim();
             cuerpo = String(cuerpo || '').trim();
             if (titulo.length < 3) throw new Error('El título es demasiado corto.');
@@ -363,6 +532,7 @@
         async responder({ idHilo, cuerpo }) {
             const u = authSupabase.usuarioActual();
             if (!u) throw new Error('Debes iniciar sesión para responder.');
+            if (u.bloqueado) throw new Error('Tu cuenta está bloqueada para publicar.');
             cuerpo = String(cuerpo || '').trim();
             if (cuerpo.length < 2) throw new Error('La respuesta es demasiado corta.');
             return sbRest('/rest/v1/foro_respuestas', {
@@ -370,6 +540,112 @@
                 headers: { 'Prefer': 'return=representation' },
                 body: JSON.stringify({ hilo_id: idHilo, cuerpo, autor_nombre: u.nombre, autor_id: u.id })
             });
+        },
+
+        // La RLS decide: el autor borra lo suyo y moderación borra cualquier cosa.
+        async eliminarHilo(id) {
+            await sbRest('/rest/v1/foro_hilos?id=eq.' + encodeURIComponent(id), {
+                method: 'DELETE',
+                headers: { 'Prefer': 'return=representation' }
+            });
+        },
+
+        async eliminarRespuesta(id) {
+            await sbRest('/rest/v1/foro_respuestas?id=eq.' + encodeURIComponent(id), {
+                method: 'DELETE',
+                headers: { 'Prefer': 'return=representation' }
+            });
+        }
+    };
+
+    // ==========================================================
+    //  COMENTARIOS DE DISCOGRAFÍA — SUPABASE (tabla `comentarios`)
+    //  La RLS manda: solo autenticados leen, cada uno crea los suyos
+    //  (si no está bloqueado) y borra; moderación borra todo.
+    // ==========================================================
+    const comentariosSupabase = {
+        async listar(slug) {
+            const filas = await sbRest('/rest/v1/comentarios?banda_slug=eq.'
+                + encodeURIComponent(slug) + '&select=*&order=creado.asc');
+            return (filas || []).map(f => ({
+                id: f.id,
+                bandaSlug: f.banda_slug,
+                album: f.album || '',
+                cuerpo: f.cuerpo,
+                autorNombre: f.autor_nombre || 'Anónimo',
+                autorId: f.autor_id,
+                creado: f.creado
+            }));
+        },
+
+        async crear({ slug, album, cuerpo }) {
+            const u = authSupabase.usuarioActual();
+            if (!u) throw new Error('Debes iniciar sesión para comentar.');
+            if (u.bloqueado) throw new Error('Tu cuenta está bloqueada para publicar.');
+            cuerpo = String(cuerpo || '').trim();
+            if (cuerpo.length < 2) throw new Error('El comentario es demasiado corto.');
+            if (cuerpo.length > 4000) throw new Error('El comentario es demasiado largo.');
+            const filas = await sbRest('/rest/v1/comentarios', {
+                method: 'POST',
+                headers: { 'Prefer': 'return=representation' },
+                body: JSON.stringify({
+                    banda_slug: slug,
+                    album: album || null,
+                    cuerpo: cuerpo,
+                    autor_nombre: u.nombre,
+                    autor_id: u.id
+                })
+            });
+            const f = (filas && filas[0]) || {};
+            return {
+                id: f.id,
+                bandaSlug: slug,
+                album: album || '',
+                cuerpo: cuerpo,
+                autorNombre: u.nombre,
+                autorId: u.id,
+                creado: f.creado || new Date().toISOString()
+            };
+        },
+
+        // La RLS decide: el autor borra lo suyo y moderación borra cualquier cosa.
+        async eliminar(id) {
+            await sbRest('/rest/v1/comentarios?id=eq.' + encodeURIComponent(id), {
+                method: 'DELETE',
+                headers: { 'Prefer': 'return=representation' }
+            });
+        }
+    };
+
+    // ==========================================================
+    //  ADMIN — implementación SUPABASE (RPC security definer)
+    //  La autorización real vive en la BD: si el usuario no es
+    //  admin/moderador, la función lanza excepción.
+    // ==========================================================
+    async function sbRpc(nombre, cuerpo) {
+        return sbRest('/rest/v1/rpc/' + nombre, {
+            method: 'POST',
+            body: JSON.stringify(cuerpo || {})
+        });
+    }
+
+    const adminSupabase = {
+        async listarUsuarios() {
+            const filas = await sbRpc('listar_usuarios', {});
+            return (filas || []).map(f => ({
+                id: f.id,
+                nombre: f.nombre || '',
+                email: f.email || '',
+                rol: f.rol || 'usuario',
+                bloqueado: !!f.bloqueado,
+                creado: f.creado || null
+            }));
+        },
+        async asignarRol(id, rol) {
+            return sbRpc('asignar_rol', { p_usuario: id, p_rol: rol });
+        },
+        async bloquearUsuario(id, bloqueado) {
+            return sbRpc('bloquear_usuario', { p_usuario: id, p_bloqueado: !!bloqueado });
         }
     };
 
@@ -422,8 +698,20 @@
     //  API pública
     // ==========================================================
     const activo = SB_OK
-        ? { auth: authSupabase, foro: foroSupabase, catalogo: catalogoSupabase }
-        : { auth: authDemo, foro: foroDemo, catalogo: null };
+        ? {
+            auth: authSupabase,
+            foro: foroSupabase,
+            comentarios: comentariosSupabase,
+            catalogo: catalogoSupabase,
+            admin: adminSupabase
+        }
+        : {
+            auth: authDemo,
+            foro: foroDemo,
+            comentarios: comentariosDemo,
+            catalogo: null,
+            admin: adminDemo
+        };
 
     if (MODO === 'supabase' && !SB_OK) {
         console.warn('[OMC] modo "supabase" sin url/anonKey: se usará el modo demo.');
@@ -444,13 +732,33 @@
             listarHilos: () => activo.foro.listarHilos(),
             obtenerHilo: (id) => activo.foro.obtenerHilo(id),
             crearHilo: (d) => activo.foro.crearHilo(d),
-            responder: (d) => activo.foro.responder(d)
+            responder: (d) => activo.foro.responder(d),
+            eliminarHilo: (id) => activo.foro.eliminarHilo(id),
+            eliminarRespuesta: (id) => activo.foro.eliminarRespuesta(id)
+        },
+        // Comentarios de la ficha de banda (por banda o por álbum concreto).
+        comentarios: {
+            listar: (slug) => activo.comentarios.listar(slug),
+            crear: (d) => activo.comentarios.crear(d),
+            eliminar: (id) => activo.comentarios.eliminar(id)
+        },
+        // Gestión de usuarios (solo moderadores/admins según la RLS de la BD).
+        admin: {
+            listarUsuarios: () => activo.admin.listarUsuarios(),
+            asignarRol: (id, rol) => activo.admin.asignarRol(id, rol),
+            bloquearUsuario: (id, bloqueado) => activo.admin.bloquearUsuario(id, bloqueado)
         },
         // null en modo demo -> el catálogo se lee del JSON estático
         catalogo: activo.catalogo
             ? { listarBandas: () => activo.catalogo.listarBandas() }
             : null,
         // El contenido (catálogo, entradas y descargas) es solo para registrados.
-        puedeDescargar: () => !!activo.auth.usuarioActual()
+        puedeDescargar: () => !!activo.auth.usuarioActual(),
+        // ---- roles ----
+        ROLES: ROLES,
+        rolActual: () => rolActual(),
+        esAdmin: () => esAdmin(),
+        esModerador: () => esModerador(),
+        puedeModerar: () => puedeModerar()
     };
 })();

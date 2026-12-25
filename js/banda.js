@@ -14,6 +14,18 @@
     let bandaActual = null;
     let ultimoEstado = null;
 
+    // ---- estado de la sección de comentarios ----
+    // `errorTabla`: la migración `comentarios` aún no está aplicada en Supabase.
+    const COM = { lista: [], filtro: '*', errorTabla: false, cargado: false };
+
+    function fmtFecha(iso) {
+        if (!iso) return '';
+        const d = new Date(iso);
+        if (isNaN(d.getTime())) return '';
+        return d.toLocaleDateString('es-ES', { year: 'numeric', month: 'short', day: '2-digit' })
+            + ' \u00b7 ' + d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+    }
+
     function infoItem(label, valueHtml) {
         if (!valueHtml) return '';
         return `<div class="info-item"><b>${esc(label)}:</b> <span>${valueHtml}</span></div>`;
@@ -41,6 +53,159 @@
             <div class="album-year">${esc(album.Anio || '—')}</div>
             <div class="album-btns">${botones}</div>
         </div>`;
+    }
+
+    /* ---------- Comentarios de la discografía ----------
+       Cada comentario cuelga de la banda y, opcionalmente, de un
+       álbum concreto (`album` = título base; vacío = general). */
+    function comentHtml(c, puedeModerar, u) {
+        const esAutor = u && String(c.autorId) === String(u.id);
+        const destino = c.album
+            ? `<span class="coment-destino">${esc(c.album)}</span>`
+            : `<span class="coment-destino general">General</span>`;
+        const borrar = (puedeModerar || esAutor)
+            ? `<button class="btn btn-ghost btn-borrar" type="button" data-del="${esc(c.id)}">Eliminar</button>`
+            : '';
+        return `
+        <article class="coment">
+            <header class="coment-head">
+                <span class="coment-avatar" aria-hidden="true">${esc(UI.initials(c.autorNombre || 'Anónimo'))}</span>
+                <b class="coment-autor">${esc(c.autorNombre || 'Anónimo')}</b>
+                ${destino}
+                <time class="coment-fecha">${esc(fmtFecha(c.creado))}</time>
+                ${borrar}
+            </header>
+            <p class="coment-body">${esc(c.cuerpo)}</p>
+        </article>`;
+    }
+
+    function pintarComentarios(banda) {
+        const cont = document.getElementById('comentarios-root');
+        if (!cont) return;
+
+        const contador = document.getElementById('comentarios-count');
+        if (contador) contador.textContent = String(COM.lista.length);
+
+        if (COM.errorTabla) {
+            cont.innerHTML = `<p class="coment-aviso">Los comentarios todavía no están disponibles: falta aplicar
+                <code>supabase/migracion-comentarios.sql</code> en la base de datos.</p>`;
+            cont.onclick = null;
+            return;
+        }
+
+        const u = BACKEND.auth ? BACKEND.auth.usuarioActual() : null;
+        const puedeModerar = BACKEND.esModerador ? BACKEND.esModerador() : false;
+
+        // Chips de filtro: Todos / General / álbumes que ya tienen comentarios
+        const albumesConComent = [];
+        COM.lista.forEach(c => {
+            if (c.album && albumesConComent.indexOf(c.album) < 0) albumesConComent.push(c.album);
+        });
+        const chip = (valor, etiqueta) => `<button type="button" class="chip${COM.filtro === valor ? ' active' : ''}"
+            data-filtro="${esc(valor)}">${esc(etiqueta)}</button>`;
+        const chips = chip('*', 'Todos') + chip('', 'General')
+            + albumesConComent.map(a => chip(a, a)).join('');
+
+        const visibles = COM.lista.filter(c => COM.filtro === '*' ? true : (c.album || '') === COM.filtro);
+        const listaHtml = visibles.length
+            ? visibles.map(c => comentHtml(c, puedeModerar, u)).join('')
+            : `<p class="coment-vacio">Todavía no hay comentarios aquí. Deja el tuyo.</p>`;
+
+        // El formulario se ofrece a cualquier usuario con sesión.
+        const opciones = ['<option value="">General (toda la banda)</option>']
+            .concat((banda.albumes || []).map(a => {
+                const t = a.Anio ? `${a.TituloBase} (${a.Anio})` : a.TituloBase;
+                return `<option value="${esc(a.TituloBase)}">${esc(t)}</option>`;
+            }))
+            .join('');
+        const formHtml = u
+            ? `<form class="coment-form" id="comentForm" novalidate>
+                    <div class="coment-form-row">
+                        <label for="comentDestino">Comentar sobre</label>
+                        <select id="comentDestino" class="coment-select">${opciones}</select>
+                    </div>
+                    <textarea id="comentCuerpo" maxlength="4000" placeholder="Escribe tu comentario sobre la banda o sobre un disco..." required></textarea>
+                    <div class="coment-form-foot">
+                        <span class="coment-hint">M&aacute;ximo 4000 caracteres.</span>
+                        <button class="btn btn-primary btn-sm" type="submit" id="comentEnviar">Publicar comentario</button>
+                    </div>
+               </form>`
+            : '';
+
+        cont.innerHTML = `
+            <div class="coment-chips">${chips}</div>
+            ${formHtml}
+            <div class="coment-lista">${listaHtml}</div>`;
+
+        // Delegación: filtros y borrado
+        cont.onclick = async (ev) => {
+            const chipEl = ev.target.closest('[data-filtro]');
+            if (chipEl) {
+                COM.filtro = chipEl.getAttribute('data-filtro');
+                pintarComentarios(banda);
+                return;
+            }
+            const del = ev.target.closest('[data-del]');
+            if (!del) return;
+            if (!window.confirm('¿Eliminar este comentario?')) return;
+            const id = del.getAttribute('data-del');
+            del.disabled = true;
+            try {
+                await BACKEND.comentarios.eliminar(id);
+                COM.lista = COM.lista.filter(c => String(c.id) !== String(id));
+                UI.toast('Comentario eliminado', 'ok');
+                pintarComentarios(banda);
+            } catch (err) {
+                del.disabled = false;
+                UI.toast(err.message || 'No se pudo eliminar', 'err');
+            }
+        };
+
+        const form = cont.querySelector('#comentForm');
+        if (form) {
+            form.onsubmit = async (ev) => {
+                ev.preventDefault();
+                const sel = form.querySelector('#comentDestino');
+                const area = form.querySelector('#comentCuerpo');
+                const btn = form.querySelector('#comentEnviar');
+                const cuerpo = area.value.trim();
+                if (cuerpo.length < 2) { UI.toast('El comentario es demasiado corto', 'err'); return; }
+                btn.disabled = true;
+                try {
+                    const nuevo = await BACKEND.comentarios.crear({
+                        slug: banda.slug,
+                        album: sel ? (sel.value || '') : '',
+                        cuerpo
+                    });
+                    COM.lista.push(nuevo);
+                    area.value = '';
+                    UI.toast('Comentario publicado', 'ok');
+                    pintarComentarios(banda);
+                } catch (err) {
+                    btn.disabled = false;
+                    UI.toast(err.message || 'No se pudo publicar', 'err');
+                }
+            };
+        }
+    }
+
+    async function cargarComentarios(banda) {
+        const cont = document.getElementById('comentarios-root');
+        if (!cont) return;
+        if (!COM.cargado) {
+            cont.innerHTML = '<p class="coment-vacio">Cargando comentarios…</p>';
+            try {
+                const lista = await BACKEND.comentarios.listar(banda.slug);
+                COM.lista = Array.isArray(lista) ? lista : [];
+                COM.errorTabla = false;
+            } catch (e) {
+                // Sin la migración aplicada la tabla no existe: aviso discreto.
+                COM.lista = [];
+                COM.errorTabla = true;
+            }
+            COM.cargado = true;
+        }
+        pintarComentarios(banda);
     }
 
     function render(banda) {
@@ -93,7 +258,23 @@
                 ${gateNote}
                 <div class="grid" id="albums">${albumsHtml}</div>
             </div>
+        </section>
+
+        <section class="comments" id="comentarios">
+            <div class="wrap">
+                <div class="section-head">
+                    <h2 class="section-title">Comentarios</h2>
+                    <span class="comments-count" id="comentarios-count">0</span>
+                </div>
+                <div class="comments-body" id="comentarios-root"></div>
+            </div>
         </section>`;
+
+        // La lista vive fuera del render principal: se recarga en cada render.
+        COM.lista = [];
+        COM.filtro = '*';
+        COM.cargado = false;
+        cargarComentarios(banda);
 
         // Delegación: botón bloqueado -> aviso + login
         const albums = document.getElementById('albums');

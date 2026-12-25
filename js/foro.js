@@ -18,6 +18,32 @@
 
     function usuario() { return BACKEND.auth.usuarioActual(); }
 
+    // Autor de un hilo/respuesta: el modo demo usa autorId y Supabase autor_id.
+    function autorIdDe(item) {
+        return item ? (item.autorId != null ? item.autorId : item.autor_id) : null;
+    }
+
+    // Puede borrar un moderador/admin o el propio autor.
+    function puedeBorrar(item) {
+        const u = usuario();
+        if (!u) return false;
+        if (BACKEND.puedeModerar && BACKEND.puedeModerar()) return true;
+        const autorId = autorIdDe(item);
+        return !!autorId && String(autorId) === String(u.id);
+    }
+
+    async function borrarConConfirmacion(mensaje, accion) {
+        if (!window.confirm(mensaje)) return false;
+        try {
+            await accion();
+            UI.toast('Eliminado', 'ok');
+            return true;
+        } catch (err) {
+            UI.toast(err.message || 'No se pudo eliminar.', 'err');
+            return false;
+        }
+    }
+
     function goHilo(id) { window.location.href = 'foro.html?hilo=' + encodeURIComponent(id); }
     function goLista() { window.location.href = 'foro.html'; }
 
@@ -40,9 +66,15 @@
             ? hilos.map(h => {
                 const n = h.respuestas != null ? h.respuestas : h.respuestas_count;
                 const resp = (typeof n === 'number') ? n : '';
+                const borrar = puedeBorrar(h)
+                    ? `<button class="btn btn-danger btn-sm btn-borrar" type="button" data-borrar-hilo="${esc(h.id)}" title="Eliminar hilo">Eliminar</button>`
+                    : '';
                 return `
                 <div class="hilo" data-id="${esc(h.id)}">
-                    <h3>${esc(h.titulo)}</h3>
+                    <div class="hilo-head">
+                        <h3>${esc(h.titulo)}</h3>
+                        ${borrar}
+                    </div>
                     <div class="hilo-meta">
                         <span>&#128100; ${esc(h.autor || h.autor_nombre || 'Anónimo')}</span>
                         <span>&#128337; ${esc(fmtFecha(h.creado))}</span>
@@ -66,6 +98,19 @@
 
         document.querySelectorAll('.hilo').forEach(el => {
             el.addEventListener('click', () => goHilo(el.dataset.id));
+        });
+
+        // El botón de borrar no debe abrir el hilo.
+        document.querySelectorAll('[data-borrar-hilo]').forEach(btn => {
+            btn.addEventListener('click', async (ev) => {
+                ev.stopPropagation();
+                const id = btn.dataset.borrarHilo;
+                const ok = await borrarConConfirmacion(
+                    '¿Eliminar este hilo y todas sus respuestas?',
+                    () => BACKEND.foro.eliminarHilo(id)
+                );
+                if (ok) renderLista();
+            });
         });
     }
 
@@ -118,9 +163,14 @@
                 <div class="reply-head">
                     <span class="reply-author">${esc(r.autor || r.autor_nombre || 'Anónimo')}</span>
                     <span>&#128337; ${esc(fmtFecha(r.creado))}</span>
+                    ${puedeBorrar(r) ? `<button class="btn btn-danger btn-sm btn-borrar" type="button" data-borrar-respuesta="${esc(r.id)}" title="Eliminar respuesta">Eliminar</button>` : ''}
                 </div>
                 <p>${esc(r.cuerpo)}</p>
             </div>`).join('') || '<p class="muted">Sin respuestas todavía.</p>';
+
+        const borrarHilo = puedeBorrar(hilo)
+            ? `<button class="btn btn-danger btn-sm btn-borrar" id="btnBorrarHilo" type="button" title="Eliminar hilo">Eliminar hilo</button>`
+            : '';
 
         const replyForm = u
             ? `<div class="reply-form">
@@ -136,7 +186,10 @@
         root().innerHTML = `
             <button class="btn btn-ghost btn-sm" id="btnVolverLista" type="button" style="align-self:flex-start;">&larr; Volver al foro</button>
             <div class="thread">
-                <h2 style="margin:0 0 6px;font-family:var(--font-head);color:#fff;">${esc(hilo.titulo)}</h2>
+                <div class="thread-head">
+                    <h2 style="margin:0 0 6px;font-family:var(--font-head);color:#fff;">${esc(hilo.titulo)}</h2>
+                    ${borrarHilo}
+                </div>
                 <div class="hilo-meta" style="font-size:.78rem;color:var(--muted);margin-bottom:14px;">
                     <span>&#128100; ${esc(hilo.autor || hilo.autor_nombre || 'Anónimo')}</span>
                     <span>&#128337; ${esc(fmtFecha(hilo.creado))}</span>
@@ -149,6 +202,27 @@
             </div>`;
 
         document.getElementById('btnVolverLista').addEventListener('click', goLista);
+
+        const btnBorrarHilo = document.getElementById('btnBorrarHilo');
+        if (btnBorrarHilo) {
+            btnBorrarHilo.addEventListener('click', async () => {
+                const ok = await borrarConConfirmacion(
+                    '¿Eliminar este hilo y todas sus respuestas?',
+                    () => BACKEND.foro.eliminarHilo(id)
+                );
+                if (ok) goLista();
+            });
+        }
+
+        document.querySelectorAll('[data-borrar-respuesta]').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                const ok = await borrarConConfirmacion(
+                    '¿Eliminar esta respuesta?',
+                    () => BACKEND.foro.eliminarRespuesta(btn.dataset.borrarRespuesta)
+                );
+                if (ok) renderHilo(id);
+            });
+        });
 
         const btnResp = document.getElementById('rpEnviar');
         if (btnResp) {

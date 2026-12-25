@@ -20,6 +20,7 @@ Se eligió **Supabase (PostgreSQL + Auth + RLS)**:
 | Usuarios | Supabase Auth (correo + contraseña, JWT) | cada usuario su propia sesión |
 | Catálogo (`bandas`, `albumes`) | PostgreSQL + RLS | solo `authenticated` |
 | Foro (`foro_hilos`, `foro_respuestas`) | PostgreSQL + RLS | lectura/escritura solo `authenticated` |
+| Comentarios (`comentarios`) | PostgreSQL + RLS | solo `authenticated` (autor borra lo suyo, moderación todo) |
 | Enlaces MediaFire | columnas de `albumes` | solo `authenticated` (RLS) |
 
 Sin sesión, la `anon key` devuelve **0 filas**: la RLS es la que cierra la puerta, no el
@@ -39,18 +40,20 @@ site/
 ├─ banda.html          Detalle de banda (discografía agrupada, descargas)
 ├─ login.html          Acceder / Registrarse (única página pública)
 ├─ foro.html           Foro: listado de hilos y respuestas
+├─ admin.html          Panel de administración (solo moderadores/admins)
 ├─ 404.html            Página no encontrada
 ├─ css/estilos.css     Tema metal (negro + rojo) derivado de la plantilla
 ├─ js/
 │  ├─ config.js        Configuración (modo, catalogoFuente, bovedaBase, supabase)
 │  ├─ ui.js            Utilidades UI (escapeHtml, toast, normalizeText…)
-│  ├─ backend.js       Auth + catálogo + foro (Supabase REST / demo localStorage)
+│  ├─ backend.js       Auth + catálogo + foro + comentarios + roles/admin (Supabase REST / demo)
 │  ├─ datos.js         Catálogo normalizado + agruparAlbumes() (port de construirHtmlBlogger)
-│  ├─ layout.js        Header/footer + guarda de sesión (data-auth)
+│  ├─ layout.js        Header/footer + guarda de sesión (data-auth) + badge de rol
 │  ├─ inicio.js        Lógica de la portada
-│  ├─ banda.js         Lógica del detalle de banda
+│  ├─ banda.js         Lógica del detalle de banda + comentarios de discografía
 │  ├─ auth.js          Lógica de login/registro
-│  └─ foro.js          Lógica del foro
+│  ├─ foro.js          Lógica del foro (incluye borrado para moderación)
+│  └─ admin.js         Lógica del panel de administración
 ├─ data/bandas.json    Catálogo de EJEMPLO (solo para el modo demo)
 └─ img/                Logo y portada placeholder (SVG)
 ```
@@ -78,6 +81,65 @@ La *anon key* es pública por diseño: la seguridad la dan las políticas RLS.
 
 > Al confirmar el correo, Supabase vuelve a `login.html` con la sesión en el hash de la URL;
 > `backend.js` la captura, la guarda y limpia la URL automáticamente.
+
+## 1.b Roles y moderación (una sola vez)
+
+Los roles viven en `perfiles.rol` (`usuario` | `moderador` | `admin`) y se gestionan
+desde `admin.html`. **Aplica la migración antes de usar el panel**:
+
+1. **SQL Editor** → pega el contenido de `supabase/migracion-roles.sql` → **Run**.
+   (En instalaciones nuevas ya viene incluido en `supabase/schema.sql`.)
+2. Regístrate en el sitio con tu correo (o créalo en Authentication → Users) y ejecuta
+   el `update` de la sección 9 del archivo para quedar como **admin**:
+
+```sql
+update public.perfiles
+   set rol = 'admin'
+ where id = (select id from auth.users where email = 'TU@CORREO.COM');
+```
+
+Después de eso, al iniciar sesión verás el badge **ADMIN** en la cabecera y el enlace
+**Administración** en el menú.
+
+| Acción | Quién puede |
+|---|---|
+| Ver el catálogo, descargar, escribir en el foro | cualquier usuario registrado |
+| Borrar hilos/respuestas de otros | moderador y admin (el autor también borra lo suyo) |
+| Ver la lista de usuarios (`admin.html`) | moderador y admin |
+| Cambiar rol / bloquear cuentas | **solo admin** |
+
+La autorización real está en la base de datos: las RPC `asignar_rol`,
+`bloquear_usuario` y `listar_usuarios` son `SECURITY DEFINER`, comprueban
+`es_admin()` / `es_moderador()` y se lanzan con excepción si el usuario no tiene
+permiso. Además `insert/update/delete` sobre `perfiles` está revocado para
+`authenticated` (solo se permite editar `nombre`), así que **nadie puede auto-promoverse**
+con un `PATCH` desde el navegador. Un usuario con `bloqueado = true` puede leer pero
+la RLS le impide crear hilos y respuestas.
+
+> Si todavía no aplicaste la migración, el sitio sigue funcionando: `backend.js` lee
+> `perfiles` y, si la consulta falla, trata a todos como `usuario` (sin panel).
+
+## 1.c Comentarios de discografía (una sola vez)
+
+Cada ficha de banda tiene una sección **Comentarios** al final. Un comentario cuelga de la
+banda (`banda_slug`) y, opcionalmente, de un álbum concreto (`album` = título base; vacío =
+comentario general). Hay chips para filtrar por *Todos / General / cada álbum*.
+
+1. **SQL Editor** → pega el contenido de `supabase/migracion-comentarios.sql` → **Run**.
+   (En instalaciones nuevas ya viene incluido en `supabase/schema.sql`.)
+2. Listo. Los usuarios registrados ya pueden comentar; el autor borra lo suyo y
+   moderadores/admins borran cualquier comentario (RLS: `auth.uid() = autor_id or es_moderador()`).
+
+> Si la migración no está aplicada, la ficha muestra un aviso discreto en lugar de la lista
+> y el resto del sitio sigue funcionando igual.
+
+## 1.d Redes del pie de página
+
+El footer (marca + lema *«Síguenos en las sombras»* + iconos + `© … THE ANCIENT CULT`) se
+alimenta de `CONFIG.redes` en `site/js/config.js`. Cada entrada es
+`{ id, etiqueta, url }`; los `id` disponibles son
+`blogger | youtube | instagram | facebook | x | telegram | apoyo`. **Las que tengan `url: ''`
+simplemente no se pintan** (no hay que tocar el HTML ni el JS).
 
 ## 2. Subir el catálogo desde SQL Server
 
@@ -143,6 +205,8 @@ GitHub Pages solo funciona gratis en repos públicos (o con plan pago). Si publi
 4. En Supabase, **las políticas RLS** son la última línea de defensa: un usuario sin sesión
    no puede leer `bandas`, `albumes`, `foro_hilos` ni `foro_respuestas` aunque conozca la
    URL del proyecto y la anon key.
+5. Los **roles** (moderación/administración) también se validan en la BD, no en el
+   navegador: ocultar el enlace del menú es solo cosmético (ver *1.b Roles y moderación*).
 
 Prueba rápida de RLS: con la anon key y sin sesión,
 `GET /rest/v1/albumes?select=*` debe devolver `[]`.

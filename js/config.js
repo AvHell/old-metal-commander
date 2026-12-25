@@ -33,5 +33,19 @@ window.OMC_CONFIG = {
     supabase: {
         url: 'https://fxrlxwgfoemazzmcrbxf.supabase.co',
         anonKey: 'sb_publishable_b1203TyKz4BMGGuXgAk_0A_XzTeQGwe'
-    }
+    },
+
+    // Redes y enlaces del pie de página (el orden es el que se pinta).
+    // Rellena las `url` que quieras y borra/pon en '' las que no uses:
+    // las que queden vacías simplemente no se muestran.
+    // `id` elige el icono: blogger | youtube | instagram | facebook | x | telegram | apoyo
+    redes: [
+        { id: 'blogger',   etiqueta: 'Blogger',        url: 'https://black-metalcommander.blogspot.com/' },
+        { id: 'youtube',   etiqueta: 'YouTube',        url: '' },
+        { id: 'instagram', etiqueta: 'Instagram',      url: '' },
+        { id: 'facebook',  etiqueta: 'Facebook',       url: '' },
+        { id: 'x',         etiqueta: 'X',              url: '' },
+        { id: 'telegram',  etiqueta: 'Telegram',       url: '' },
+        { id: 'apoyo',     etiqueta: 'Apoya al culto', url: 'https://black-metalcommander.blogspot.com/p/apoya-al-culto.html' }
+    ]
 };
