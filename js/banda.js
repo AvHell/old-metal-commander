@@ -38,7 +38,9 @@
         return url ? esc(url) : '';
     }
 
-    function albumHtml(album, puedeDescargar) {
+    // `idx` es la posición del álbum en la discografía: el catálogo la usa
+    // para enlazar directo a un disco (banda.html?b=slug#album-N).
+    function albumHtml(album, puedeDescargar, idx) {
         const img = `<img src="${esc(album.CoverUrl)}" alt="Portada de ${esc(album.TituloBase)}" class="${album.EsFront ? 'front' : ''}" loading="lazy">`;
         const botones = album.Enlaces.map(e => {
             if (puedeDescargar) {
@@ -47,12 +49,26 @@
             return `<button type="button" class="btn-download locked" data-lock="1">&#128274; ${esc(e.texto)}</button>`;
         }).join('');
         return `
-        <div class="album-block">
+        <div class="album-block" id="album-${idx}">
             <div class="album-cover">${img}</div>
             <div class="album-title">${esc(album.TituloBase)}</div>
             <div class="album-year">${esc(album.Anio || '—')}</div>
             <div class="album-btns">${botones}</div>
         </div>`;
+    }
+
+    // Al llegar con #album-N (desde una coincidencia del catálogo) se
+    // marca el disco y se lleva la vista hasta él.
+    function resaltarAlbumDelHash() {
+        const m = /^#album-(\d+)$/.exec(window.location.hash || '');
+        if (!m) return;
+        const el = document.getElementById('album-' + m[1]);
+        if (!el) return;
+        el.classList.add('is-target');
+        // Un frame de espera: el navegador ya midió la rejilla de discos.
+        requestAnimationFrame(() => {
+            el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        });
     }
 
     /* ---------- Comentarios de la discografía ----------
@@ -235,8 +251,11 @@
             </div>`;
 
         const albumsHtml = banda.albumes.length
-            ? banda.albumes.map(a => albumHtml(a, puedeDescargar)).join('')
+            ? banda.albumes.map((a, i) => albumHtml(a, puedeDescargar, i)).join('')
             : `<div class="empty"><h3>Sin álbumes</h3><p>Esta banda aún no tiene álbumes cargados.</p></div>`;
+
+        const totalDiscos = banda.albumes.length;
+        const discosTxt = `${totalDiscos} álbum${totalDiscos === 1 ? '' : 'es'}`;
 
         const root = document.getElementById('banda-root');
         root.innerHTML = `
@@ -252,11 +271,11 @@
         <section class="discography">
             <div class="wrap">
                 <div class="section-head">
-                    <h2 class="section-title">Discografía</h2>
+                    <h2 class="section-title">Discografía <span class="disc-count">${esc(discosTxt)}</span></h2>
                     <a class="btn btn-ghost btn-sm" href="index.html">&larr; Volver al catálogo</a>
                 </div>
                 ${gateNote}
-                <div class="grid" id="albums">${albumsHtml}</div>
+                <div class="grid grid-discos" id="albums">${albumsHtml}</div>
             </div>
         </section>
 
@@ -287,6 +306,7 @@
             });
         }
 
+        resaltarAlbumDelHash();
     }
 
     // Re-renderiza si la sesión cambia (p. ej. login en otra pestaña)

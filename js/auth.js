@@ -17,6 +17,8 @@
         return 'index.html';
     }
 
+
+    
     function setModo(nuevo) {
         modo = nuevo;
         const esRegistro = modo === 'registro';

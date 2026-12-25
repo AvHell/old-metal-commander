@@ -435,6 +435,66 @@
         return sbRaw(path, op);
     }
 
+    /* ---------- lectura paginada ----------
+       PostgREST corta cada respuesta en `max_rows` (1000 por defecto en
+       Supabase). El catálogo tiene ~8.000 álbumes, así que una sola
+       petición devolvía 1000 filas y el resto se perdía en silencio.
+       Estas dos funciones piden la tabla por tandas con `Range` y
+       siguen hasta agotar las filas (usando `Prefer: count=exact` para
+       conocer el total). Nunca se sabe de antemano cuántas filas hay. */
+    const SB_PAGINA = 1000;
+
+    async function sbRestRango(path, desde, hasta) {
+        const token = await tokenValido();
+        const headers = {
+            'apikey': SB.anonKey,
+            'Content-Type': 'application/json',
+            'Range-Unit': 'items',
+            'Range': desde + '-' + hasta,
+            'Prefer': 'count=exact'
+        };
+        if (token) headers['Authorization'] = 'Bearer ' + token;
+
+        const res = await fetch(SB_BASE + path, { headers });
+        // PostgREST responde 416 cuando el rango pedido queda fuera del total.
+        if (res.status === 416) return { filas: [], total: 0 };
+
+        const texto = await res.text();
+        let data = null;
+        if (texto) { try { data = JSON.parse(texto); } catch (e) { data = texto; } }
+        if (!res.ok) {
+            const msg = (data && (data.msg || data.error_description || data.error || data.message)) || ('HTTP ' + res.status);
+            throw new Error(msg);
+        }
+        // `Content-Range: 0-999/8185` -> total = 8185 ('*' si no se pidió count)
+        const cr = res.headers.get('content-range') || '';
+        const m = cr.match(/\/(\d+)\s*$/);
+        const total = m ? parseInt(m[1], 10) : null;
+        return { filas: Array.isArray(data) ? data : [], total };
+    }
+
+    // Devuelve TODAS las filas de `path` (sin `limit`), página a página.
+    async function sbTodo(path) {
+        const todas = [];
+        let desde = 0;
+        let total = null;
+        let paginas = 0;
+        const tope = 500; // 500 páginas * 1000 = techo de seguridad
+
+        while (paginas < tope) {
+            const { filas, total: t } = await sbRestRango(path, desde, desde + SB_PAGINA - 1);
+            if (t !== null && total === null) total = t;
+            if (!filas.length) break;
+            todas.push.apply(todas, filas);
+            paginas++;
+            desde += filas.length;
+            if (total !== null && todas.length >= total) break;
+            // Sin total conocido: se sigue hasta recibir una página incompleta.
+            if (total === null && filas.length < SB_PAGINA) break;
+        }
+        return todas;
+    }
+
     function urlDirectorio() {
         return String(window.location.href).replace(/[^/]*(\?.*)?(#.*)?$/, '');
     }
@@ -657,9 +717,13 @@
             const token = await tokenValido();
             if (!token) throw new Error('Inicia sesión para ver el catálogo.');
 
+            // Paginado: `bandas` son ~936 filas y `albumes` ~8.185, así que
+            // una sola petición se quedaría en 1000 y perdería el resto
+            // (justo lo que hacía que Lacrimosa mostrase sólo parte de su
+            // discografía). sbTodo() recorre la tabla entera por tandas.
             const [bandas, albumes] = await Promise.all([
-                sbRest('/rest/v1/bandas?select=*&order=nombre.asc'),
-                sbRest('/rest/v1/albumes?select=*&order=orden.asc,id.asc')
+                sbTodo('/rest/v1/bandas?select=*&order=nombre.asc,id_banda.asc'),
+                sbTodo('/rest/v1/albumes?select=*&order=orden.asc,id.asc')
             ]);
 
             const porBanda = new Map();

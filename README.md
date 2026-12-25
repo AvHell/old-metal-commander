@@ -36,7 +36,7 @@ JavaScript del navegador. El esquema completo está en **`supabase/schema.sql`**
 
 ```
 site/
-├─ index.html          Portada: hero, carrusel de destacadas, buscador, filtros, grid
+├─ index.html          Portada: hero, carrusel, buscador banda↔álbum, índice A-Z, grid por tandas
 ├─ banda.html          Detalle de banda (discografía agrupada, descargas)
 ├─ login.html          Acceder / Registrarse (única página pública)
 ├─ foro.html           Foro: listado de hilos y respuestas
@@ -47,7 +47,7 @@ site/
 │  ├─ config.js        Configuración (modo, catalogoFuente, bovedaBase, supabase)
 │  ├─ ui.js            Utilidades UI (escapeHtml, toast, normalizeText…)
 │  ├─ backend.js       Auth + catálogo + foro + comentarios + roles/admin (Supabase REST / demo)
-│  ├─ datos.js         Catálogo normalizado + agruparAlbumes() (port de construirHtmlBlogger)
+│  ├─ datos.js         Catálogo normalizado, agruparAlbumes() y búsqueda banda↔álbum
 │  ├─ layout.js        Header/footer + guarda de sesión (data-auth) + badge de rol
 │  ├─ inicio.js        Lógica de la portada
 │  ├─ banda.js         Lógica del detalle de banda + comentarios de discografía
@@ -140,6 +140,40 @@ alimenta de `CONFIG.redes` en `site/js/config.js`. Cada entrada es
 `{ id, etiqueta, url }`; los `id` disponibles son
 `blogger | youtube | instagram | facebook | x | telegram | apoyo`. **Las que tengan `url: ''`
 simplemente no se pintan** (no hay que tocar el HTML ni el JS).
+
+## 1.e Catálogo completo: paginación de PostgREST
+
+PostgREST (la API REST de Supabase) **corta toda respuesta en 1000 filas**. El catálogo real
+tiene ~940 bandas y ~8200 álbumes, así que una sola petición perdía el 87 % de los discos
+(en cada banda solo aparecían los que caían en las primeras 1000 filas globales).
+
+`js/backend.js` lo resuelve con `sbRestRango()` / `sbTodo()`: pide la tabla por tandas de
+1000 (`Range: 0-999`, `1000-1999`…) con `Prefer: count=exact`, lee `Content-Range` y sigue
+hasta agotar las filas (con tope de seguridad de 500 páginas). Se usa para `bandas` y
+`albumes` en `catalogoSupabase.listarBandas()`, con un `order` estable
+(`nombre.asc,id_banda.asc` y `orden.asc,id.asc`) para que las tandas no se solapen.
+
+> Si algún día vuelves a ver "faltan discos", lo primero es comprobar el total con
+> `Prefer: count=exact` y revisar que la consulta pase por `sbTodo()`.
+
+## 1.f Buscador (banda ↔ álbum) e índice alfabético
+
+`js/datos.js` expone un motor de búsqueda en **los dos sentidos**:
+
+- Escribes un **nombre de banda** → sale la banda con sus discos coincidentes.
+- Escribes un **título de álbum** → sale la banda dueña del disco, con el disco resaltado.
+- Escribes **ambas cosas** (`burzum filosofem`) → reparte las palabras y encuentra Burzum · *Filosofem*.
+
+Detalles: comparación sin acentos, mayúsculas ni signos (`claveBusqueda()`); los títulos de
+álbum se guardan decodificados (`decodeHtml`) para que `&amp;` no rompa la coincidencia; los
+nombres no latinos (`怨 = Enemite`) van al cajón `#`. El índice vive en memoria
+(`WeakMap` por catálogo): se construye una vez y cada tecleo cuesta 1–3 ms. Además
+`conteoPorLetra()` apaga las letras vacías del índice A–Z según el filtro activo.
+
+En `index.html` el grid se pinta **por tandas de 60** con `IntersectionObserver` más un botón
+*Cargar más bandas* de respaldo, así las ~940 bandas no bloquean el navegador. Las tarjetas
+con coincidencias de álbum muestran chips dorados que llevan a `banda.html?b=slug#album-N`;
+`js/banda.js` resalta el disco de destino con `.is-target`.
 
 ## 2. Subir el catálogo desde SQL Server
 

@@ -1,5 +1,12 @@
 /* ============================================================
-   Lógica de la portada: carrusel, filtros y grid de bandas
+   Lógica de la portada: carrusel, filtros, índice alfabético y
+   grid de bandas.
+
+   El catálogo tiene ~936 bandas y ~8000 álbumes: pintar todas las
+   tarjetas de golpe deja el DOM (y el hilo principal) temblando.
+   Aquí se pintan por tandas (`LOTE`) a medida que el usuario se
+   acerca al final de la lista, y el buscador resuelve coincidencias
+   en los dos sentidos: por nombre de banda y por título de álbum.
    ============================================================ */
 (function () {
     'use strict';
@@ -8,24 +15,51 @@
     const DATOS = window.OMC_DATOS;
     const esc = UI.escapeHtml;
 
+    const LOTE = 60;                       // tarjetas por tanda
+    const MAX_HITS = 3;                    // discos que se listan en la tarjeta
+    const LETRAS = ['Todos'].concat('ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split(''), ['#']);
+
     let catalogo = null;
     let filtro = { texto: '', genero: '', letra: 'Todos' };
+    let resultados = [];
+    let totalAlbumes = 0;
+    let pintados = 0;
+    let observador = null;
+    let tPage = null;
+    let tTop = null;
 
-    function cardHtml(b) {
+    // ------------------------------------------------------------
+    // Tarjetas
+    // ------------------------------------------------------------
+    function cardHtml(banda, res) {
         const tags = [];
-        if (b.genero) tags.push(`<span class="tag">${esc(b.genero)}</span>`);
-        if (b.pais) tags.push(`<span class="tag alt">${esc(b.pais)}</span>`);
+        if (banda.genero) tags.push(`<span class="tag">${esc(banda.genero)}</span>`);
+        if (banda.pais) tags.push(`<span class="tag alt">${esc(banda.pais)}</span>`);
+        const url = `banda.html?b=${encodeURIComponent(banda.slug)}`;
+
+        // Coincidencias por álbum: cada chip enlaza al disco concreto
+        // dentro de la ficha (banda.js pinta id="album-N").
+        const hits = (res && res.albumes) ? res.albumes : [];
+        const visibles = hits.slice(0, MAX_HITS);
+        const resto = hits.length - visibles.length;
+        const hitsHtml = visibles.length ? `
+            <div class="card-hits">
+                ${visibles.map(a => `<a class="card-hit" href="${url}#album-${a.idx}" title="Ir a «${esc(a.titulo)}»">${esc(a.titulo)}${a.anio ? ` <span>${esc(a.anio)}</span>` : ''}</a>`).join('')}
+                ${resto > 0 ? `<span class="card-hit mas">+${resto} disco${resto === 1 ? '' : 's'}</span>` : ''}
+            </div>` : '';
+
         return `
-        <a class="card" href="banda.html?b=${encodeURIComponent(b.slug)}">
+        <article class="card">
             <div class="card-cover">
-                <img src="${esc(b.coverPrincipal)}" alt="Portada de ${esc(b.nombre)}" loading="lazy">
+                <img src="${esc(banda.coverPrincipal)}" alt="Portada de ${esc(banda.nombre)}" loading="lazy">
             </div>
             <div class="card-body">
-                <h3 class="card-name">${esc(b.nombre)}</h3>
+                <h3 class="card-name"><a href="${url}">${esc(banda.nombre)}</a></h3>
                 <div class="card-meta">${tags.join('')}</div>
-                <div class="card-count">${b.totalAlbumes} álbum${b.totalAlbumes === 1 ? '' : 'es'}</div>
+                ${hitsHtml}
+                <div class="card-count">${banda.totalAlbumes} álbum${banda.totalAlbumes === 1 ? '' : 'es'}</div>
             </div>
-        </a>`;
+        </article>`;
     }
 
     function slideHtml(b) {
@@ -72,52 +106,180 @@
         }, 6000);
     }
 
+    // ------------------------------------------------------------
+    // Filtros (buscador + género) e índice alfabético
+    // ------------------------------------------------------------
     function renderFiltros() {
         const cont = document.getElementById('filtros');
         if (!cont) return;
         const generos = DATOS.generosUnicos(catalogo.bandas);
-        const letras = ['Todos', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split(''), '#'];
 
         cont.innerHTML = `
-            <input type="text" id="fBuscar" placeholder="Buscar por nombre..." aria-label="Buscar por nombre" value="${esc(filtro.texto)}">
+            <div class="filters-search">
+                <input type="text" id="fBuscar" placeholder="Buscar banda o álbum…"
+                    aria-label="Buscar por banda o álbum" autocomplete="off" spellcheck="false"
+                    value="${esc(filtro.texto)}">
+                <button type="button" id="fLimpiar" class="filters-clear${filtro.texto ? '' : ' hidden'}"
+                    aria-label="Limpiar búsqueda" title="Limpiar búsqueda">&times;</button>
+            </div>
             <select id="fGenero" aria-label="Filtrar por género">
                 <option value="">Todos los géneros</option>
                 ${generos.map(g => `<option value="${esc(g)}"${g === filtro.genero ? ' selected' : ''}>${esc(g)}</option>`).join('')}
             </select>
-            <div class="filters" id="fLetras" style="margin:0;gap:6px;"></div>`;
+            <span class="filters-hint muted">Escribe el nombre de una banda <b>o el de un disco</b>: ambos devuelven resultados.</span>`;
 
-        const letrasCont = document.getElementById('fLetras');
-        letrasCont.innerHTML = letras.map(l =>
-            `<button type="button" class="chip${l === filtro.letra ? ' active' : ''}" data-letra="${esc(l)}">${esc(l)}</button>`
-        ).join('');
+        const input = document.getElementById('fBuscar');
+        const limpiar = document.getElementById('fLimpiar');
+        const sel = document.getElementById('fGenero');
 
-        document.getElementById('fBuscar').addEventListener('input', (e) => {
-            filtro.texto = e.target.value;
-            aplicar();
+        input.addEventListener('input', () => {
+            limpiar.classList.toggle('hidden', !input.value);
+            clearTimeout(tPage);
+            tPage = setTimeout(() => setTexto(input.value, 'page'), 150);
         });
-        document.getElementById('fGenero').addEventListener('change', (e) => {
-            filtro.genero = e.target.value;
-            aplicar();
+        limpiar.addEventListener('click', () => {
+            input.value = '';
+            input.focus();
+            setTexto('', 'page');
         });
-        letrasCont.addEventListener('click', (e) => {
-            const btn = e.target.closest('[data-letra]');
-            if (!btn) return;
-            filtro.letra = btn.dataset.letra;
-            letrasCont.querySelectorAll('.chip').forEach(c => c.classList.toggle('active', c === btn));
-            aplicar();
+        sel.addEventListener('change', () => {
+            filtro.genero = sel.value;
+            refrescarFiltros();
         });
+    }
+
+    function renderAlfabeto(cuenta) {
+        const cont = document.getElementById('alfabeto');
+        if (!cont) return;
+        cont.innerHTML = '<div class="alfabeto-track">' + LETRAS.map(l => {
+            const n = l === 'Todos' ? null : (cuenta[l] || 0);
+            const vacia = n === 0;
+            const activa = l === filtro.letra;
+            const titulo = l === 'Todos'
+                ? 'Ver todas las bandas'
+                : (vacia ? 'Sin bandas en «' + l + '»'
+                         : l + ' · ' + n + ' banda' + (n === 1 ? '' : 's'));
+            return `<button type="button" class="letra${activa ? ' active' : ''}${vacia ? ' vacia' : ''}"`
+                + ` data-letra="${esc(l)}"${vacia ? ' disabled' : ''} aria-pressed="${activa}"`
+                + ` title="${esc(titulo)}">${esc(l)}</button>`;
+        }).join('') + '</div>';
+    }
+
+    function enlazarAlfabeto() {
+        const cont = document.getElementById('alfabeto');
+        if (!cont) return;
+        cont.addEventListener('click', (ev) => {
+            const btn = ev.target.closest('[data-letra]');
+            if (!btn || btn.disabled) return;
+            filtro.letra = btn.getAttribute('data-letra');
+            refrescarFiltros();
+            const sec = document.getElementById('secCatalogo');
+            if (sec && sec.getBoundingClientRect().top < 60) {
+                sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
+        });
+    }
+
+    // El buscador del header alimenta el mismo filtro que el del catálogo:
+    // así los dos inputs devuelven resultados sin recargar la página.
+    function enlazarTopbar() {
+        const form = document.querySelector('.topbar-search');
+        const input = form ? form.querySelector('input') : null;
+        if (!input) return;
+        input.placeholder = 'Buscar banda o álbum…';
+        input.value = filtro.texto;
+        form.addEventListener('submit', (ev) => ev.preventDefault());
+        input.addEventListener('input', () => {
+            clearTimeout(tTop);
+            tTop = setTimeout(() => setTexto(input.value, 'top'), 150);
+        });
+    }
+
+    // ------------------------------------------------------------
+    // Estado: aplicar filtros y pintar por tandas
+    // ------------------------------------------------------------
+    function refrescarFiltros() {
+        const cuenta = DATOS.conteoPorLetra(catalogo.bandas, {
+            texto: filtro.texto, genero: filtro.genero
+        });
+        // Si la letra activa se queda sin bandas con el texto nuevo, se suelta.
+        if (filtro.letra !== 'Todos' && !cuenta[filtro.letra]) filtro.letra = 'Todos';
+        renderAlfabeto(cuenta);
+        aplicar();
+    }
+
+    function setTexto(valor, origen) {
+        filtro.texto = valor;
+        const page = document.getElementById('fBuscar');
+        const top = document.querySelector('.topbar-search input');
+        if (origen !== 'page' && page && page.value !== valor) page.value = valor;
+        if (origen !== 'top' && top && top.value !== valor) top.value = valor;
+        const limpiar = document.getElementById('fLimpiar');
+        if (limpiar) limpiar.classList.toggle('hidden', !valor);
+        refrescarFiltros();
     }
 
     function aplicar() {
         const grid = document.getElementById('grid');
         const vacio = document.getElementById('vacio');
         const contador = document.getElementById('contador');
-        const lista = DATOS.filtrarBandas(catalogo.bandas, filtro);
-        grid.innerHTML = lista.map(cardHtml).join('');
-        vacio.classList.toggle('hidden', lista.length > 0);
-        contador.textContent = `${lista.length} banda${lista.length === 1 ? '' : 's'}`;
+        const res = DATOS.buscar(catalogo.bandas, filtro);
+
+        resultados = res.resultados;
+        totalAlbumes = res.totalAlbumes;
+        pintados = 0;
+        grid.innerHTML = '';
+
+        if (contador) {
+            const nb = resultados.length;
+            contador.textContent = `${nb} banda${nb === 1 ? '' : 's'}`
+                + (filtro.texto
+                    ? ` · ${totalAlbumes} álbum${totalAlbumes === 1 ? '' : 'es'}`
+                    : '');
+        }
+        vacio.classList.toggle('hidden', resultados.length > 0);
+
+        if (resultados.length) pintarLote();
+        else { actualizarPie(); if (observador) { observador.disconnect(); observador = null; } }
     }
 
+    function pintarLote() {
+        const grid = document.getElementById('grid');
+        const fin = Math.min(pintados + LOTE, resultados.length);
+        let html = '';
+        for (let i = pintados; i < fin; i++) html += cardHtml(resultados[i].banda, resultados[i]);
+        if (html) grid.insertAdjacentHTML('beforeend', html);
+        pintados = fin;
+        actualizarPie();
+    }
+
+    function actualizarPie() {
+        const wrap = document.getElementById('cargarMasWrap');
+        const btn = document.getElementById('cargarMas');
+        const info = document.getElementById('cargarMasInfo');
+        const restan = resultados.length - pintados;
+        if (wrap) wrap.classList.toggle('hidden', restan <= 0);
+        if (btn) btn.textContent = restan > 0 ? `Cargar más bandas (${restan})` : '';
+        if (info) {
+            info.textContent = resultados.length
+                ? `Mostrando ${pintados} de ${resultados.length}`
+                : '';
+        }
+        if (restan <= 0 && observador) { observador.disconnect(); observador = null; }
+    }
+
+    function enlazarCargarMas() {
+        const wrap = document.getElementById('cargarMasWrap');
+        const btn = document.getElementById('cargarMas');
+        if (btn) btn.addEventListener('click', () => pintarLote());
+        if (!wrap || !('IntersectionObserver' in window)) return;
+        observador = new IntersectionObserver((entradas) => {
+            if (entradas.some(e => e.isIntersecting)) pintarLote();
+        }, { rootMargin: '500px 0px' });
+        observador.observe(wrap);
+    }
+
+    // ------------------------------------------------------------
     async function init() {
         // Espera a la guarda de sesión: sin sesión no se pide el catálogo.
         if (window.OMC_LAYOUT && window.OMC_LAYOUT.listo) {
@@ -140,7 +302,15 @@
         renderCarrusel(catalogo.bandas);
         initCarrusel();
         renderFiltros();
-        aplicar();
+        enlazarAlfabeto();
+        enlazarTopbar();
+        enlazarCargarMas();
+        refrescarFiltros();
+
+        if (q) {
+            const sec = document.getElementById('secCatalogo');
+            if (sec) sec.scrollIntoView();
+        }
     }
 
     if (document.readyState === 'loading') {

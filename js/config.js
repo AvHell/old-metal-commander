@@ -47,5 +47,12 @@ window.OMC_CONFIG = {
         { id: 'x',         etiqueta: 'X',              url: '' },
         { id: 'telegram',  etiqueta: 'Telegram',       url: '' },
         { id: 'apoyo',     etiqueta: 'Apoya al culto', url: 'https://black-metalcommander.blogspot.com/p/apoya-al-culto.html' }
-    ]
+    ],
+
+    // Widgets flotantes (portados del blog viejo): chat y reproductor.
+    // Pon la url en '' para ocultar el widget correspondiente.
+    widgets: {
+        chat: 'https://avhell.bsite.net/Chat/chathtml.ashx',
+        playlist: 'https://avhell.bsite.net/Reproductor/PlaylistApi.ashx'
+    }
 };

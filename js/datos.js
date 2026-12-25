@@ -210,24 +210,119 @@
             .slice(0, n || 6);
     }
 
-    // ---- Filtro de bandas ----
-    function filtrarBandas(bandas, filtro) {
-        const norm = window.OMC_UI.normalizeText;
-        const texto = norm(filtro.texto || '');
-        const genero = (filtro.genero || '').toLowerCase();
-        const letra = (filtro.letra || 'todos').toUpperCase();
+    /* ------------------------------------------------------------
+       Búsqueda unificada banda <-> álbum
+       ------------------------------------------------------------
+       Un solo índice resuelve las dos direcciones: escribir el nombre
+       de la banda encuentra la banda (y sus discos que coincidan) y
+       escribir el título de un disco encuentra la banda dueña de ese
+       disco, devolviendo los álbumes que provocaron la coincidencia.
+       El índice se construye una vez por catálogo (WeakMap) para que
+       teclear no recorra las 8000 filas cada vez.
+       ------------------------------------------------------------ */
 
-        return bandas.filter(b => {
-            if (texto && !norm(b.nombre).includes(texto)) return false;
-            if (genero && (b.genero || '').toLowerCase() !== genero) return false;
-            if (letra !== 'TODOS') {
-                const first = (b.nombre || '').trim().charAt(0).toUpperCase();
-                const esLetra = /[A-Z]/.test(first);
-                if (letra === '#') { if (esLetra) return false; }
-                else if (first !== letra) return false;
-            }
-            return true;
+    // Clave de comparación: sin acentos, en minúsculas y sin signos.
+    // Los nombres no latinos (p. ej. 怨 = Enemite) quedan vacíos tras
+    // normalizar, así que en ese caso se conserva la forma original.
+    function claveBusqueda(str) {
+        if (str === null || str === undefined) return '';
+        const norm = window.OMC_UI.normalizeText(str);
+        return norm || String(str).toLowerCase().trim();
+    }
+
+    const _indices = new WeakMap();
+
+    function indiceDe(bandas) {
+        let idx = _indices.get(bandas);
+        if (idx) return idx;
+        idx = bandas.map(b => {
+            const albumes = [];
+            (b.albumes || []).forEach((a, i) => {
+                const k = claveBusqueda(a.TituloBase);
+                if (k) albumes.push({ titulo: a.TituloBase, anio: a.Anio || '', clave: k, idx: i });
+            });
+            return { banda: b, clave: claveBusqueda(b.nombre), albumes };
         });
+        _indices.set(bandas, idx);
+        return idx;
+    }
+
+    function tokensDe(texto) {
+        return claveBusqueda(texto).split(/\s+/).filter(Boolean);
+    }
+
+    // Letra del índice alfabético: la inicial ya normalizada; todo lo que
+    // no sea A-Z (números, signos, kanji…) cae en el cajón «#».
+    function inicialDe(nombre) {
+        const c = claveBusqueda(nombre).charAt(0).toUpperCase();
+        return /[A-Z]/.test(c) ? c : '#';
+    }
+
+    // Devuelve null si la banda no pasa el filtro; si pasa, dice si
+    // coincidió por nombre y qué álbumes coincidieron por título.
+    function analizar(fila, tokens, genero) {
+        if (genero && (fila.banda.genero || '').toLowerCase() !== genero) return null;
+        if (!tokens.length) return { porBanda: false, albumes: [] };
+
+        const porBanda = tokens.every(t => fila.clave.indexOf(t) >= 0);
+        const albumes = fila.albumes.filter(a => tokens.every(t => a.clave.indexOf(t) >= 0));
+        if (porBanda || albumes.length) return { porBanda, albumes };
+
+        // Reparto de palabras: unas en el nombre de la banda y el resto en el
+        // título del disco («burzum filo» -> Burzum · Filosofem). Es la forma
+        // natural de buscar «banda + álbum» en una sola caja de texto.
+        const fuera = tokens.filter(t => fila.clave.indexOf(t) < 0);
+        if (fuera.length === tokens.length) return null;
+        const reparto = fila.albumes.filter(a => fuera.every(t => a.clave.indexOf(t) >= 0));
+        if (reparto.length) return { porBanda: true, albumes: reparto };
+        return null;
+    }
+
+    /* buscar(bandas, filtro) -> { resultados, totalAlbumes }
+       resultados = [{ banda, porBanda, albumes: [{titulo, anio, clave, idx}] }]
+       Orden: primero las bandas que coinciden por nombre, después
+       las que entran por un disco; a igualdad, por nombre. */
+    function buscar(bandas, filtro) {
+        const f = filtro || {};
+        const tokens = tokensDe(f.texto || '');
+        const letra = String(f.letra || 'Todos').toUpperCase();
+        const genero = (f.genero || '').toLowerCase();
+        const resultados = [];
+        let totalAlbumes = 0;
+
+        for (const fila of indiceDe(bandas)) {
+            if (letra !== 'TODOS' && inicialDe(fila.banda.nombre) !== letra) continue;
+            const m = analizar(fila, tokens, genero);
+            if (!m) continue;
+            totalAlbumes += m.albumes.length;
+            resultados.push({ banda: fila.banda, porBanda: m.porBanda, albumes: m.albumes });
+        }
+
+        resultados.sort((a, b) =>
+            ((b.porBanda ? 1 : 0) - (a.porBanda ? 1 : 0)) ||
+            String(a.banda.nombre).localeCompare(String(b.banda.nombre), 'es'));
+
+        return { resultados, totalAlbumes };
+    }
+
+    // Cuántas bandas caen en cada letra con el texto/género actuales:
+    // el índice alfabético apaga las letras que no tienen nada.
+    function conteoPorLetra(bandas, filtro) {
+        const f = filtro || {};
+        const tokens = tokensDe(f.texto || '');
+        const genero = (f.genero || '').toLowerCase();
+        const cuenta = {};
+        for (const fila of indiceDe(bandas)) {
+            if (!analizar(fila, tokens, genero)) continue;
+            const l = inicialDe(fila.banda.nombre);
+            cuenta[l] = (cuenta[l] || 0) + 1;
+        }
+        return cuenta;
+    }
+
+    // ---- Filtro de bandas (API anterior: solo la lista de bandas) ----
+    function filtrarBandas(bandas, filtro) {
+        return buscar(bandas, filtro).resultados.map(r => r.banda);
     }
 
     function generosUnicos(bandas) {
@@ -250,6 +345,10 @@
         cargarCatalogo,
         bandaPorSlug,
         destacadas,
+        claveBusqueda,
+        inicialDe,
+        buscar,
+        conteoPorLetra,
         filtrarBandas,
         generosUnicos
     };
